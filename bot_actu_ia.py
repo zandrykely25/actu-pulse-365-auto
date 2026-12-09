@@ -14,10 +14,10 @@ from PIL import Image, ImageDraw, ImageFont
 # CONFIGURATION & PROTECTIONS ANTI-SPAM ACTU PULSE 365
 # ==============================================================================
 FICHIER_MEMOIRE = "actus_vues.json"
-MAX_POSTS_PAR_CYCLE = 2       # 2 actus par déclenchement (ex: 1 Tech + 1 Ciné/Monde)
-PAUSE_ENTRE_POSTS_SEC = 180   # 3 minutes d'écart entre les 2 posts d'un même cycle
-INTERVALLE_MIN_CYCLES_MIN = 22 # Empêche 2 déclenchements à moins de 22 min d'écart
-MAX_POSTS_PAR_JOUR = 75       # Plafond quotidien sûr pour éviter le code 368
+MAX_POSTS_PAR_CYCLE = 2
+PAUSE_ENTRE_POSTS_SEC = 180
+INTERVALLE_MIN_CYCLES_MIN = 22
+MAX_POSTS_PAR_JOUR = 75
 
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "").strip()
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "").strip()
@@ -47,14 +47,19 @@ def convertir_gras_unicode(texte):
     gras   = "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵"
     return texte.translate(str.maketrans(normal, gras))
 
-def formater_legende_facebook(texte_corps, hashtag_source, note_rt=""):
-    lignes_finales = []
-    for ligne in texte_corps.splitlines():
+def formater_bloc_gras(texte):
+    lignes_finales = list()
+    for ligne in texte.splitlines():
         if "#" in ligne:
             lignes_finales.append(ligne)
         else:
             lignes_finales.append(convertir_gras_unicode(ligne))
-    resultat = "\n".join(lignes_finales).strip()
+    return "\n".join(lignes_finales).strip()
+
+def formater_legende_bilingue(texte_fr, texte_en, hashtag_source, note_rt=""):
+    bloc_fr = formater_bloc_gras(texte_fr)
+    bloc_en = formater_bloc_gras(texte_en)
+    resultat = f"{bloc_fr}\n\n━━━━━━━━━━\n🇬🇧 {bloc_en}"
     if note_rt:
         resultat += f"\n\n{convertir_gras_unicode(note_rt)}"
     resultat += f"\n\nSource : {hashtag_source} #ActuPulse365"
@@ -66,11 +71,11 @@ def charger_memoire():
             with open(FICHIER_MEMOIRE, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, list):
-                    return {"ids": data, "timestamps": []}
-                return {"ids": data.get("ids", []), "timestamps": data.get("timestamps", [])}
+                    return {"ids": data, "timestamps": list()}
+                return {"ids": data.get("ids", list()), "timestamps": data.get("timestamps", list())}
         except Exception:
             pass
-    return {"ids": [], "timestamps": []}
+    return {"ids": list(), "timestamps": list()}
 
 def sauvegarder_memoire(mem):
     maintenant = time.time()
@@ -94,13 +99,12 @@ def verifier_cadence_anti_spam(mem):
 
 def generer_id(texte):
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()[:16]
-
 def verifier_seismes_usgs(vus_ids):
     try:
         r = requests.get(H_USGS, timeout=15)
         data = r.json()
-        for feat in data.get("features", []):
-            props = feat.get("properties", {})
+        for feat in data.get("features", list()):
+            props = feat.get("properties", dict())
             mag = props.get("mag", 0)
             place = props.get("place", "Zone inconnue")
             tsunami = props.get("tsunami", 0)
@@ -121,12 +125,12 @@ def verifier_seismes_usgs(vus_ids):
     return None
 
 def collecter_candidats(vus_ids):
-    candidats = []
+    candidats = list()
     seisme = verifier_seismes_usgs(vus_ids)
     if seisme:
         candidats.append(seisme)
 
-    sources_melangees = SOURCES[:]
+    sources_melangees = list(SOURCES)
     random.shuffle(sources_melangees)
 
     for src in sources_melangees:
@@ -157,7 +161,7 @@ def chercher_rotten_tomatoes(titre_film):
         url = u("http://", "www.", "omdbapi", f".com/?t={quote(titre_film)}&apikey={OMDB_API_KEY}")
         r = requests.get(url, timeout=10).json()
         if r.get("Response") == "True":
-            for rating in r.get("Ratings", []):
+            for rating in r.get("Ratings", list()):
                 if rating.get("Source") == "Rotten Tomatoes":
                     return f"🍅 Score Rotten Tomatoes ({r.get('Title')}) : {rating.get('Value')}"
     except Exception:
@@ -171,17 +175,19 @@ def extraire_json_propre(texte):
     return json.loads(texte)
 
 def rediger_contenu_ia(actu):
-    prompt = f"""Tu es le rédacteur en chef du média francophone 'Actu Pulse 365'.
-Réécris intégralement cette actualité en français de façon engageante, claire et 100% originale (aucune phrase copiée).
+    prompt = f"""Tu es un créateur de contenu et journaliste passionné qui écrit sur Facebook pour 'Actu Pulse 365'.
+Réécris intégralement cette actualité avec un ton 100% humain, naturel, fluide et chaleureux (comme un humain qui raconte une info captivante à sa communauté, zéro ton robotique, zéro phrase copiée).
+RÈGLE IMPORTANTE SUR LES EMOJIS : Ajoute un emoji expressif et bien choisi au début ou à la fin de CHAQUE phrase !
 Catégorie : {actu['cat']}
 Titre original : {actu['titre_brut']}
 Détails : {actu['resume_brut']}
 
-Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
+Réponds UNIQUEMENT au format JSON strict avec ces 5 clés :
 {{
-  "titre_affiche": "Titre très court et percutant en MAJUSCULES (maximum 75 caractères) pour l'affiche image",
-  "texte_corps": "Post Facebook viral en français avec emojis, 3 paragraphes courts et une question finale pour engager les abonnés (SANS aucun lien URL et SANS hashtags)",
-  "prompt_image": "Detailed English prompt for a dramatic, cinematic ultra HD 8k editorial illustration of this event (NO text, NO brand logos, NO realistic political faces)",
+  "titre_affiche": "Titre très court, clair et précis en MAJUSCULES (maximum 75 caractères) résumant la vraie nouvelle",
+  "texte_fr": "Post Facebook en français naturel et humain, 3 petits paragraphes aérés avec un emoji pertinent sur CHAQUE phrase et une question finale engageante (SANS aucun lien URL et SANS hashtags)",
+  "texte_en": "Traduction anglaise fidèle de texte_fr gardant exactement le même ton humain, naturel, chaleureux et les mêmes emojis sur CHAQUE phrase (SANS aucun lien URL et SANS hashtags)",
+  "prompt_image": "Ultra-realistic bright daylight documentary photograph clearly showing the exact real-world subject, technology, place or event of this news story (e.g. modern server room in bright white light, space rocket on sunny launchpad, real geological mountains or coastline, bright cinema hall, microchip close-up). Sharp 4K focus everywhere, natural colors, NO dark shadows, NO fog, NO blur, NO neon sci-fi, NO text, NO logos",
   "titre_film": "Exact English movie or series title if about cinema/Marvel/box-office, otherwise empty string"
 }}"""
 
@@ -197,9 +203,10 @@ Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
                 r = requests.post(url, json=payload, timeout=30)
                 res = r.json()
                 if "candidates" in res:
-                    print(f"✅ Texte rédigé via Gemini ({mod})")
-                    txt = res["candidates"][0]["content"]["parts"][0]["text"]
-                    return extraire_json_propre(txt)
+                    print(f"✅ Texte bilingue humanisé rédigé via Gemini ({mod})")
+                    premier = res["candidates"].__getitem__(0)
+                    part = premier["content"]["parts"].__getitem__(0)
+                    return extraire_json_propre(part["text"])
             except Exception as e:
                 print(f"⚠️ Gemini {mod} indisponible : {e}")
 
@@ -207,18 +214,18 @@ Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
         url_secours = u("https://", "text.", "pollinations", ".ai/")
         r = requests.post(url_secours, json={"messages": [{"role": "user", "content": prompt}], "model": "openai"}, timeout=35)
         if r.status_code == 200 and "{" in r.text:
-            print("✅ Texte rédigé via IA de secours (Pollinations)")
+            print("✅ Texte bilingue rédigé via IA de secours (Pollinations)")
             return extraire_json_propre(r.text)
     except Exception as e:
         print(f"⚠️ IA texte de secours indisponible : {e}")
 
     return {
         "titre_affiche": actu["titre_brut"][:78].upper(),
-        "texte_corps": f"📡 {actu['titre_brut']}\n\n{actu['resume_brut'][:320]}...\n\nQu'en pensez-vous ? 👇",
-        "prompt_image": f"Dramatic news editorial illustration about {actu['cat']}, futuristic lighting, ultra detailed 8k, no text, no logos",
+        "texte_fr": f"🔥 Voici une info qui fait parler d'elle aujourd'hui !\n\n📡 {actu['titre_brut']}.\n\n💬 Qu'est-ce que vous en pensez de votre côté ? 👇",
+        "texte_en": f"🔥 Here is a story making headlines today!\n\n📡 {actu['titre_brut']}.\n\n💬 What do you think about this? 👇",
+        "prompt_image": f"Ultra realistic bright daylight news photograph clearly showing {actu['titre_brut'][:90]}, crisp 4k focus, natural colors, no blur, no text",
         "titre_film": ""
     }
-
 def charger_police(taille, gras=True):
     chemin_poppins = "/tmp/Poppins-ExtraBold.ttf" if gras else "/tmp/Poppins-Medium.ttf"
     nom_fichier = "Poppins-ExtraBold.ttf" if gras else "Poppins-Medium.ttf"
@@ -240,13 +247,18 @@ def charger_police(taille, gras=True):
 def generer_fond_multi_plateformes(prompt_image, couleur_cat):
     W, H = 1080, 1350
     seed = random.randint(1, 999999)
+    prompt_ultra_net = (
+        f"{prompt_image}, photorealistic raw DSLR photo, bright natural daylight, "
+        "crystal clear sharp focus from foreground to background, f/8 deep depth of field, "
+        "4k ultra HD, zero blur, zero noise, natural true-to-life colors, no dark shadows, no text, no watermark"
+    )
 
     for modele_img in ["flux", "turbo"]:
-        url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_image)}?width=1080&height=1350&seed={seed}&model={modele_img}&nologo=true")
+        url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_ultra_net)}?width=1080&height=1350&seed={seed}&model={modele_img}&enhance=true&nologo=true")
         try:
             resp = requests.get(url_img, timeout=45)
             if resp.status_code == 200 and len(resp.content) > 15000:
-                print(f"🎨 Image IA générée via Pollinations ({modele_img})")
+                print(f"🎨 Photo HD 4K générée via Pollinations ({modele_img})")
                 return Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
         except Exception as e:
             print(f"⚠️ Pollinations ({modele_img}) échec : {e}")
@@ -255,8 +267,8 @@ def generer_fond_multi_plateformes(prompt_image, couleur_cat):
         url_horde = u("https://", "stablehorde", ".net/api/v2/generate/async")
         headers = {"apikey": "0000000000", "Client-Agent": "ActuPulse365:1.0:bot"}
         payload = {
-            "prompt": prompt_image,
-            "params": {"width": 768, "height": 960, "steps": 20, "n": 1},
+            "prompt": prompt_ultra_net,
+            "params": {"width": 768, "height": 960, "steps": 25, "n": 1},
             "nsfw": False
         }
         r = requests.post(url_horde, json=payload, headers=headers, timeout=20).json()
@@ -267,34 +279,34 @@ def generer_fond_multi_plateformes(prompt_image, couleur_cat):
                 time.sleep(5)
                 st = requests.get(url_check, timeout=15).json()
                 if st.get("done") and st.get("generations"):
-                    img_url = st["generations"][0].get("img")
+                    gen0 = st["generations"].__getitem__(0)
+                    img_url = gen0.get("img")
                     if img_url:
                         img_data = requests.get(img_url, timeout=30).content
-                        print("🎨 Image IA générée via plateforme de secours AI Horde")
+                        print("🎨 Photo HD générée via plateforme de secours AI Horde")
                         return Image.open(BytesIO(img_data)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
     except Exception as e:
         print(f"⚠️ AI Horde échec : {e}")
 
     print("🎨 Utilisation du fond graphique HD Studio (secours local)")
-    fond = Image.new("RGB", (W, H), (12, 18, 34))
+    fond = Image.new("RGB", (W, H), (18, 28, 52))
     draw_bg = ImageDraw.Draw(fond)
+    c0, c1, c2 = couleur_cat.__getitem__(0), couleur_cat.__getitem__(1), couleur_cat.__getitem__(2)
     for y in range(H):
         ratio = y / H
-        r_col = int(12 + couleur_cat[0] * 0.18 * (1 - ratio))
-        g_col = int(18 + couleur_cat[1] * 0.18 * (1 - ratio))
-        b_col = int(36 + couleur_cat[2] * 0.22 * (1 - ratio))
+        r_col = int(18 + c0 * 0.22 * (1 - ratio))
+        g_col = int(28 + c1 * 0.22 * (1 - ratio))
+        b_col = int(52 + c2 * 0.25 * (1 - ratio))
         draw_bg.line([(0, y), (W, y)], fill=(r_col, g_col, b_col))
-    for x in range(0, W, 90):
-        draw_bg.line([(x, 0), (x, H)], fill=(255, 255, 255), width=1)
     return fond
 
 def decouper_texte(draw, texte, police, largeur_max):
     mots = texte.split()
-    lignes, ligne_courante = [], ""
+    lignes, ligne_courante = list(), ""
     for mot in mots:
         test = f"{ligne_courante} {mot}".strip()
         bbox = draw.textbbox((0, 0), test, font=police)
-        if bbox[2] - bbox[0] <= largeur_max:
+        if bbox.__getitem__(2) - bbox.__getitem__(0) <= largeur_max:
             ligne_courante = test
         else:
             if ligne_courante:
@@ -310,24 +322,24 @@ def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_so
 
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw_ov = ImageDraw.Draw(overlay)
-    for y in range(450, H):
-        alpha = int(min(245, ((y - 450) / (H - 450)) ** 1.3 * 255))
-        draw_ov.rectangle([(0, y), (W, y + 1)], fill=(10, 14, 26, alpha))
+    for y in range(760, H):
+        alpha = int(min(248, ((y - 760) / (H - 760)) ** 1.15 * 255))
+        draw_ov.rectangle([(0, y), (W, y + 1)], fill=(8, 12, 22, alpha))
 
-    draw_ov.rectangle([(0, 0), (W, 130)], fill=(10, 14, 26, 175))
+    draw_ov.rectangle([(0, 0), (W, 115)], fill=(8, 12, 22, 135))
     canvas = Image.alpha_composite(fond.convert("RGBA"), overlay)
     draw = ImageDraw.Draw(canvas)
 
     police_logo = charger_police(36, gras=True)
-    draw.text((50, 42), "ACTU PULSE", fill=(255, 255, 255, 255), font=police_logo)
-    draw.text((295, 42), "365", fill=(0, 210, 255, 255), font=police_logo)
+    draw.text((50, 38), "ACTU PULSE", fill=(255, 255, 255, 255), font=police_logo)
+    draw.text((295, 38), "365", fill=(0, 210, 255, 255), font=police_logo)
 
     police_badge = charger_police(26, gras=True)
     bbox_cat = draw.textbbox((0, 0), cat, font=police_badge)
-    w_cat = bbox_cat[2] - bbox_cat[0] + 44
+    w_cat = bbox_cat.__getitem__(2) - bbox_cat.__getitem__(0) + 44
     x_badge = W - w_cat - 50
-    draw.rounded_rectangle([(x_badge, 38), (W - 50, 92)], radius=12, fill=couleur_cat + (240,))
-    draw.text((x_badge + 22, 48), cat, fill=(10, 14, 26, 255), font=police_badge)
+    draw.rounded_rectangle([(x_badge, 34), (W - 50, 88)], radius=12, fill=couleur_cat + (245,))
+    draw.text((x_badge + 22, 44), cat, fill=(10, 14, 26, 255), font=police_badge)
 
     police_titre = charger_police(54, gras=True)
     lignes = decouper_texte(draw, titre_affiche, police_titre, W - 130)
@@ -338,12 +350,12 @@ def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_so
         draw.text((84, y_depart + i * 70), ligne, fill=(255, 255, 255, 255), font=police_titre)
 
     police_foot = charger_police(26, gras=False)
-    draw.line([(50, H - 95), (W - 50, H - 95)], fill=(255, 255, 255, 70), width=2)
-    draw.text((50, H - 74), f"Source : {hashtag_source}", fill=(180, 200, 230, 255), font=police_foot)
+    draw.line([(50, H - 95), (W - 50, H - 95)], fill=(255, 255, 255, 85), width=2)
+    draw.text((50, H - 74), f"Source : {hashtag_source}", fill=(200, 220, 245, 255), font=police_foot)
     draw.text((W - 310, H - 74), "@ActuPulse365", fill=(0, 210, 255, 255), font=police_foot)
 
     chemin_sortie = "affiche_actu.jpg"
-    canvas.convert("RGB").save(chemin_sortie, "JPEG", quality=95)
+    canvas.convert("RGB").save(chemin_sortie, "JPEG", quality=98, subsampling=0)
     return chemin_sortie
 
 def publier_photo_facebook(chemin_image, legende):
@@ -361,7 +373,7 @@ def publier_photo_facebook(chemin_image, legende):
             if "id" in res:
                 print(f"✅ Publication réussie ! ID Post : {res['id']}")
                 return "OK"
-            err = res.get("error", {})
+            err = res.get("error", dict())
             print(f"❌ Erreur API Facebook : {err}")
             if err.get("code") == 368:
                 print("🛑 COUPE-CIRCUIT ACTIVÉ : Restriction temporaire Meta (code 368).")
@@ -384,7 +396,7 @@ def main():
         return
 
     candidats.sort(key=lambda x: x["priorite"])
-    selection = []
+    selection = list()
     categories_deja_prises = set()
     for c in candidats:
         if c["cat"] not in categories_deja_prises or c["priorite"] == 1:
@@ -404,7 +416,9 @@ def main():
             continue
 
         note_rt = chercher_rotten_tomatoes(contenu.get("titre_film", ""))
-        texte_final = formater_legende_facebook(contenu["texte_corps"], choisi["hashtag"], note_rt)
+        texte_fr = contenu.get("texte_fr", contenu.get("texte_corps", ""))
+        texte_en = contenu.get("texte_en", "")
+        texte_final = formater_legende_bilingue(texte_fr, texte_en, choisi["hashtag"], note_rt)
 
         affiche = generer_affiche_hd(
             choisi["cat"],
@@ -424,4 +438,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
