@@ -4,6 +4,7 @@ import time
 import random
 import hashlib
 import re
+import base64
 from io import BytesIO
 from urllib.parse import quote
 import requests
@@ -23,6 +24,12 @@ FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "").strip()
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 OMDB_API_KEY = os.environ.get("OMDB_API_KEY", "").strip()
+CF_ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
+CF_API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
+
+HEADERS_WEB = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+}
 
 def u(*parts):
     return "".join(parts)
@@ -30,17 +37,66 @@ def u(*parts):
 H_USGS = u("https://", "earthquake.", "usgs", ".gov/earthquakes/feed/v1.0/summary/significant_day.geojson")
 
 SOURCES = [
-    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": u("https://", "feeds.", "feedburner", ".com/TheHackersNews"), "couleur": (0, 195, 255)},
-    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": u("https://", "www.", "bleepingcomputer", ".com/feed/"), "couleur": (0, 195, 255)},
-    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": u("https://", "www.", "scmp", ".com/rss/36/feed"), "couleur": (0, 210, 170)},
-    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": u("https://", "www.", "frandroid", ".com/feed"), "couleur": (0, 195, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": u("https://", "spacenews", ".com/feed/"), "couleur": (180, 130, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": u("https://", "www.", "teslarati", ".com/feed/"), "couleur": (180, 130, 255)},
-    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": u("https://", "variety", ".com/feed/"), "couleur": (255, 185, 0)},
-    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": u("https://", "deadline", ".com/feed/"), "couleur": (255, 185, 0)},
-    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": u("https://", "www.", "france24", ".com/fr/rss"), "couleur": (255, 75, 95)},
-    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": u("https://", "www.", "rfi", ".fr/fr/rss"), "couleur": (255, 75, 95)},
+    # --- PRIORITAIRES (MONDE, TECH, ESPACE, CINÉ) ---
+    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": u("https://", "feeds.", "feedburner", ".com/TheHackersNews"), "couleur": (0, 195, 255), "priorite": 2},
+    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": u("https://", "www.", "bleepingcomputer", ".com/feed/"), "couleur": (0, 195, 255), "priorite": 2},
+    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": u("https://", "www.", "scmp", ".com/rss/36/feed"), "couleur": (0, 210, 170), "priorite": 2},
+    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": u("https://", "www.", "frandroid", ".com/feed"), "couleur": (0, 195, 255), "priorite": 2},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": u("https://", "spacenews", ".com/feed/"), "couleur": (180, 130, 255), "priorite": 2},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": u("https://", "www.", "teslarati", ".com/feed/"), "couleur": (180, 130, 255), "priorite": 2},
+    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": u("https://", "variety", ".com/feed/"), "couleur": (255, 185, 0), "priorite": 2},
+    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": u("https://", "deadline", ".com/feed/"), "couleur": (255, 185, 0), "priorite": 2},
+    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": u("https://", "www.", "france24", ".com/fr/rss"), "couleur": (255, 75, 95), "priorite": 2},
+    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": u("https://", "www.", "rfi", ".fr/fr/rss"), "couleur": (255, 75, 95), "priorite": 2},
+
+    # --- ACTUALITÉS HUMORISTIQUES & INSOLITES ---
+    {"cat": "INSOLITE & HUMOUR", "hashtag": "#Insolite", "url": u("https://", "www.", "20minutes", ".fr/feeds/rss-insolite.xml"), "couleur": (255, 105, 180), "priorite": 3},
+    {"cat": "INSOLITE & HUMOUR", "hashtag": "#OddNews", "url": u("https://", "www.", "upi", ".com/Odd_News/Odd_News.rss"), "couleur": (255, 105, 180), "priorite": 3},
+
+    # --- ACTUALITÉS MADAGASCAR (NON PRIORITAIRES) ---
+    {"cat": "ACTU MADAGASCAR", "hashtag": "#Madagascar", "url": u("https://", "lexpress", ".mg/feed/"), "couleur": (0, 200, 110), "priorite": 4},
+    {"cat": "ACTU MADAGASCAR", "hashtag": "#Madagascar", "url": u("https://", "midi-madagasikara", ".mg/feed/"), "couleur": (0, 200, 110), "priorite": 4},
 ]
+
+PAYS_DRAPEAUX = {
+    "madagascar": "🇲🇬", "antananarivo": "🇲🇬", "toamasina": "🇲🇬", "antsiranana": "🇲🇬", "mahajanga": "🇲🇬", "malgache": "🇲🇬",
+    "france": "🇫🇷", "paris": "🇫🇷", "français": "🇫🇷", "française": "🇫🇷", "macron": "🇫🇷",
+    "états-unis": "🇺🇸", "etats-unis": "🇺🇸", "usa": "🇺🇸", "washington": "🇺🇸", "américain": "🇺🇸", "trump": "🇺🇸", "biden": "🇺🇸", "nasa": "🇺🇸", "spacex": "🇺🇸",
+    "chine": "🇨🇳", "pékin": "🇨🇳", "chinois": "🇨🇳", "huawei": "🇨🇳", "xiaomi": "🇨🇳", "alibaba": "🇨🇳", "tencent": "🇨🇳", "byd": "🇨🇳",
+    "russie": "🇷🇺", "moscou": "🇷🇺", "russe": "🇷🇺", "poutine": "🇷🇺",
+    "ukraine": "🇺🇦", "kiev": "🇺🇦", "kyiv": "🇺🇦", "ukrainien": "🇺🇦",
+    "japon": "🇯🇵", "tokyo": "🇯🇵", "japonais": "🇯🇵", "sony": "🇯🇵", "nintendo": "🇯🇵", "toyota": "🇯🇵",
+    "corée du sud": "🇰🇷", "séoul": "🇰🇷", "samsung": "🇰🇷", "hyundai": "🇰🇷",
+    "allemagne": "🇩🇪", "berlin": "🇩🇪", "allemand": "🇩🇪",
+    "royaume-uni": "🇬🇧", "londres": "🇬🇧", "britannique": "🇬🇧", "angleterre": "🇬🇧",
+    "canada": "🇨🇦", "ottawa": "🇨🇦", "canadien": "🇨🇦",
+    "brésil": "🇧🇷", "bresil": "🇧🇷", "brésilien": "🇧🇷",
+    "inde": "🇮🇳", "new delhi": "🇮🇳", "indien": "🇮🇳",
+    "israël": "🇮🇱", "israel": "🇮🇱",
+    "palestine": "🇵🇸", "gaza": "🇵🇸",
+    "iran": "🇮🇷", "téhéran": "🇮🇷",
+    "espagne": "🇪🇸", "madrid": "🇪🇸",
+    "italie": "🇮🇹", "rome": "🇮🇹",
+    "afrique du sud": "🇿🇦", "maroc": "🇲🇦", "algérie": "🇩🇿", "tunisie": "🇹🇳", "sénégal": "🇸🇳", "côte d'ivoire": "🇨🇮",
+    "australie": "🇦🇺", "sydney": "🇦🇺",
+    "suisse": "🇨🇭", "belgique": "🇧🇪", "turquie": "🇹🇷", "arabie saoudite": "🇸🇦", "émirats": "🇦🇪", "dubaï": "🇦🇪"
+}
+
+MOTS_REJET_IMAGE = [
+    "logo", "default", "placeholder", "avatar", "icon", "banner", "favicon",
+    "blank", "sprite", "pixel", "1x1", "spacer", "share", "og-image-default"
+]
+
+def detecter_drapeau_pays(texte):
+    texte_min = texte.lower()
+    drapeaux = list()
+    for mot, drapeau in PAYS_DRAPEAUX.items():
+        if re.search(rf"\b{re.escape(mot)}\b", texte_min):
+            if drapeau not in drapeaux:
+                drapeaux.append(drapeau)
+        if len(drapeaux) >= 2:
+            break
+    return " ".join(drapeaux)
 
 def convertir_gras_unicode(texte):
     normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -118,11 +174,27 @@ def verifier_seismes_usgs(vus_ids):
                     "hashtag": "#USGS",
                     "titre_brut": f"Séisme majeur de magnitude {mag} détecté près de {place}{alerte_tsu}",
                     "resume_brut": f"L'institut géologique américain USGS rapporte un puissant tremblement de terre de magnitude {mag} localisé à {place}.{alerte_tsu}",
+                    "lien": "",
+                    "image_rss": "",
                     "priorite": 1
                 }
     except Exception as e:
         print(f"Erreur USGS : {e}")
     return None
+
+def extraire_image_rss(entry):
+    for champ in ("media_content", "media_thumbnail", "enclosures"):
+        items = entry.get(champ, list())
+        if isinstance(items, list):
+            for it in items:
+                url = it.get("url") or it.get("href", "")
+                if url.startswith("http"):
+                    return url
+    brut = entry.get("summary", "") + " " + entry.get("description", "")
+    m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', brut, flags=re.IGNORECASE)
+    if m:
+        return m.group(1)
+    return ""
 
 def collecter_candidats(vus_ids):
     candidats = list()
@@ -148,7 +220,9 @@ def collecter_candidats(vus_ids):
                         "hashtag": src["hashtag"],
                         "titre_brut": titre,
                         "resume_brut": resume[:600],
-                        "priorite": 2
+                        "lien": entry.get("link", ""),
+                        "image_rss": extraire_image_rss(entry),
+                        "priorite": src.get("priorite", 2)
                     })
         except Exception as e:
             print(f"Erreur RSS {src['hashtag']} : {e}")
@@ -174,20 +248,24 @@ def extraire_json_propre(texte):
         texte = re.sub(r"^```(?:json)?|```$", "", texte, flags=re.MULTILINE).strip()
     return json.loads(texte)
 
-def rediger_contenu_ia(actu):
+def rediger_contenu_ia(actu, drapeau_pays=""):
     prompt = f"""Tu es un créateur de contenu et journaliste passionné qui écrit sur Facebook pour 'Actu Pulse 365'.
 Réécris intégralement cette actualité avec un ton 100% humain, naturel, fluide et chaleureux (comme un humain qui raconte une info captivante à sa communauté, zéro ton robotique, zéro phrase copiée).
+Si la catégorie est 'INSOLITE & HUMOUR', adopte un ton drôle, léger et amusant qui donne envie de rigoler !
 RÈGLE IMPORTANTE SUR LES EMOJIS : Ajoute un emoji expressif et bien choisi au début ou à la fin de CHAQUE phrase !
+Si un drapeau de pays est indiqué ({drapeau_pays if drapeau_pays else 'Aucun'}), intègre-le naturellement dès la première phrase.
+RÈGLE SUR LA QUESTION FINALE : À la toute fin de texte_fr (et traduite dans texte_en), pose une vraie question personnelle et directe inspirée de cette actualité précise pour inciter les abonnés à laisser un commentaire !
 Catégorie : {actu['cat']}
 Titre original : {actu['titre_brut']}
 Détails : {actu['resume_brut']}
 
-Réponds UNIQUEMENT au format JSON strict avec ces 5 clés :
+Réponds UNIQUEMENT au format JSON strict avec ces 6 clés :
 {{
   "titre_affiche": "Titre très court, clair et précis en MAJUSCULES (maximum 75 caractères) résumant la vraie nouvelle",
-  "texte_fr": "Post Facebook en français naturel et humain, 3 petits paragraphes aérés avec un emoji pertinent sur CHAQUE phrase et une question finale engageante (SANS aucun lien URL et SANS hashtags)",
-  "texte_en": "Traduction anglaise fidèle de texte_fr gardant exactement le même ton humain, naturel, chaleureux et les mêmes emojis sur CHAQUE phrase (SANS aucun lien URL et SANS hashtags)",
-  "prompt_image": "Ultra-realistic bright daylight documentary photograph clearly showing the exact real-world subject, technology, place or event of this news story (e.g. modern server room in bright white light, space rocket on sunny launchpad, real geological mountains or coastline, bright cinema hall, microchip close-up). Sharp 4K focus everywhere, natural colors, NO dark shadows, NO fog, NO blur, NO neon sci-fi, NO text, NO logos",
+  "texte_fr": "Post Facebook en français naturel et humain, 3 petits paragraphes aérés avec un emoji pertinent sur CHAQUE phrase et une question personnelle finale liée à l'actualité pour avoir plus de commentaires (SANS aucun lien URL et SANS hashtags)",
+  "texte_en": "Traduction anglaise fidèle de texte_fr gardant exactement le même ton humain, naturel, chaleureux, les mêmes emojis sur CHAQUE phrase et la question personnelle finale (SANS aucun lien URL et SANS hashtags)",
+  "sujet_wikimedia": "Si l'actualité concerne une personnalité publique précise (ex: Donald Trump, Elon Musk, Kylian Mbappé), écris uniquement son nom complet en anglais. Sinon écris AUCUN",
+  "prompt_image": "Ultra-realistic bright daylight documentary photograph clearly showing the exact real-world place, object, technology or environment of this news story WITHOUT ANY HUMAN FACES OR REAL PEOPLE (e.g. modern server room in bright white light, space rocket on sunny launchpad, real geological mountains or coastline, bright cinema hall, microchip close-up). Sharp 4K focus everywhere, natural colors, NO dark shadows, NO fog, NO blur, NO text, NO logos",
   "titre_film": "Exact English movie or series title if about cinema/Marvel/box-office, otherwise empty string"
 }}"""
 
@@ -219,11 +297,13 @@ Réponds UNIQUEMENT au format JSON strict avec ces 5 clés :
     except Exception as e:
         print(f"⚠️ IA texte de secours indisponible : {e}")
 
+    drap = f"{drapeau_pays} " if drapeau_pays else ""
     return {
         "titre_affiche": actu["titre_brut"][:78].upper(),
-        "texte_fr": f"🔥 Voici une info qui fait parler d'elle aujourd'hui !\n\n📡 {actu['titre_brut']}.\n\n💬 Qu'est-ce que vous en pensez de votre côté ? 👇",
-        "texte_en": f"🔥 Here is a story making headlines today!\n\n📡 {actu['titre_brut']}.\n\n💬 What do you think about this? 👇",
-        "prompt_image": f"Ultra realistic bright daylight news photograph clearly showing {actu['titre_brut'][:90]}, crisp 4k focus, natural colors, no blur, no text",
+        "texte_fr": f"🔥 {drap}Voici une info qui fait parler d'elle aujourd'hui !\n\n📡 {actu['titre_brut']}.\n\n💬 Et vous personnellement, comment réagissez-vous face à cette nouvelle ? Dites-le-nous en commentaire ! 👇",
+        "texte_en": f"🔥 {drap}Here is a story making headlines today!\n\n📡 {actu['titre_brut']}.\n\n💬 Personally, how do you feel about this news? Let us know in the comments! 👇",
+        "sujet_wikimedia": "AUCUN",
+        "prompt_image": "Ultra realistic bright daylight newsroom and world technology environment, crisp 4k focus, natural colors, no people, no blur, no text",
         "titre_film": ""
     }
 def charger_police(taille, gras=True):
@@ -244,54 +324,138 @@ def charger_police(taille, gras=True):
     fallback = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     return ImageFont.truetype(fallback, taille) if os.path.exists(fallback) else ImageFont.load_default()
 
-def generer_fond_multi_plateformes(prompt_image, couleur_cat):
+def valider_image_reelle_compatible(url_img):
+    if not url_img or not url_img.startswith("http"):
+        return None
+    url_min = url_img.lower()
+    if any(mot in url_min for mot in MOTS_REJET_IMAGE):
+        return None
+    if url_min.endswith((".svg", ".gif", ".ico")):
+        return None
+    try:
+        resp = requests.get(url_img, headers=HEADERS_WEB, timeout=15)
+        if resp.status_code != 200 or len(resp.content) < 15000:
+            return None
+        img = Image.open(BytesIO(resp.content)).convert("RGB")
+        w, h = img.size
+        if w < 450 or h < 300:
+            return None
+        ratio = w / float(h)
+        if ratio > 2.6 or ratio < 0.45:
+            return None
+        return img
+    except Exception:
+        return None
+
+def recuperer_og_image_article(lien_article):
+    if not lien_article:
+        return ""
+    try:
+        r = requests.get(lien_article, headers=HEADERS_WEB, timeout=12)
+        if r.status_code == 200:
+            m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']', r.text, flags=re.IGNORECASE)
+            if not m:
+                m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']', r.text, flags=re.IGNORECASE)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return ""
+
+def chercher_photo_reelle_wikimedia(sujet):
+    if not sujet or sujet.upper() == "AUCUN":
+        return None
+    try:
+        params = {
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"filetype:bitmap {sujet}",
+            "gsrnamespace": 6,
+            "gsrlimit": 5,
+            "prop": "imageinfo",
+            "iiprop": "url|size",
+            "iiurlwidth": 1200,
+            "format": "json"
+        }
+        url_wiki = u("https://", "commons.", "wikimedia", ".org/w/api.php")
+        r = requests.get(url_wiki, params=params, headers=HEADERS_WEB, timeout=15)
+        if r.status_code == 200:
+            pages = r.json().get("query", dict()).get("pages", dict())
+            for page in pages.values():
+                infos = page.get("imageinfo", list())
+                if infos:
+                    url_thumb = infos[0].get("thumburl") or infos[0].get("url", "")
+                    img = valider_image_reelle_compatible(url_thumb)
+                    if img:
+                        return img
+    except Exception as e:
+        print(f"⚠️ Wikimedia Commons indisponible : {e}")
+    return None
+
+def generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat):
     W, H = 1080, 1350
-    seed = random.randint(1, 999999)
+    sujet_wiki = contenu_ia.get("sujet_wikimedia", "AUCUN")
+    prompt_image = contenu_ia.get("prompt_image", "")
+
+    # --- PRIORITÉ 1 : IMAGE RÉELLE COMPATIBLE À L'ÉVÉNEMENT ---
+    print("🔍 Vérification des images réelles (Priorité 1)...")
+    urls_reelles = list()
+    if actu.get("image_rss"):
+        urls_reelles.append(actu["image_rss"])
+    og_url = recuperer_og_image_article(actu.get("lien", ""))
+    if og_url and og_url not in urls_reelles:
+        urls_reelles.append(og_url)
+
+    for url_photo in urls_reelles:
+        img_reelle = valider_image_reelle_compatible(url_photo)
+        if img_reelle:
+            print("✅ [IMAGE - PRIORITÉ 1 : PHOTO RÉELLE ARTICLE] Image réelle compatible validée !")
+            return img_reelle.resize((W, H), Image.Resampling.LANCZOS)
+
+    if sujet_wiki and sujet_wiki.upper() != "AUCUN":
+        img_wiki = chercher_photo_reelle_wikimedia(sujet_wiki)
+        if img_wiki:
+            print(f"✅ [IMAGE - PRIORITÉ 1 : PHOTO RÉELLE WIKIMEDIA] Photo réelle trouvée pour '{sujet_wiki}' !")
+            return img_wiki.resize((W, H), Image.Resampling.LANCZOS)
+
+    # --- PRIORITÉ 2 : CLOUDFLARE WORKERS AI (SANS VISAGE DE VRAIE PERSONNE) ---
+    print("ℹ️ Aucune photo réelle compatible -> Passage à [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI]...")
     prompt_ultra_net = (
         f"{prompt_image}, photorealistic raw DSLR photo, bright natural daylight, "
         "crystal clear sharp focus from foreground to background, f/8 deep depth of field, "
-        "4k ultra HD, zero blur, zero noise, natural true-to-life colors, no dark shadows, no text, no watermark"
+        "4k ultra HD, zero blur, zero noise, natural true-to-life colors, "
+        "no human faces, no real people, no dark shadows, no text, no watermark"
     )
 
-    for modele_img in ["flux", "turbo"]:
-        url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_ultra_net)}?width=1080&height=1350&seed={seed}&model={modele_img}&enhance=true&nologo=true")
-        try:
-            resp = requests.get(url_img, timeout=45)
-            if resp.status_code == 200 and len(resp.content) > 15000:
-                print(f"🎨 Photo HD 4K générée via Pollinations ({modele_img})")
-                return Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
-        except Exception as e:
-            print(f"⚠️ Pollinations ({modele_img}) échec : {e}")
-
-    try:
-        url_horde = u("https://", "stablehorde", ".net/api/v2/generate/async")
-        headers = {"apikey": "0000000000", "Client-Agent": "ActuPulse365:1.0:bot"}
-        payload = {
-            "prompt": prompt_ultra_net,
-            "params": {"width": 768, "height": 960, "steps": 25, "n": 1},
-            "nsfw": False
+    if CF_ACCOUNT_ID and CF_API_TOKEN:
+        url_cf = u("https://", "api.", "cloudflare", f".com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell")
+        headers_cf = {
+            "Authorization": f"Bearer {CF_API_TOKEN}",
+            "Content-Type": "application/json"
         }
-        r = requests.post(url_horde, json=payload, headers=headers, timeout=20).json()
-        req_id = r.get("id")
-        if req_id:
-            url_check = u("https://", "stablehorde", f".net/api/v2/generate/status/{req_id}")
-            for _ in range(12):
-                time.sleep(5)
-                st = requests.get(url_check, timeout=15).json()
-                if st.get("done") and st.get("generations"):
-                    gen0 = st["generations"].__getitem__(0)
-                    img_url = gen0.get("img")
-                    if img_url:
-                        img_data = requests.get(img_url, timeout=30).content
-                        print("🎨 Photo HD générée via plateforme de secours AI Horde")
-                        return Image.open(BytesIO(img_data)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
-    except Exception as e:
-        print(f"⚠️ AI Horde échec : {e}")
+        try:
+            resp = requests.post(url_cf, headers=headers_cf, json={"prompt": prompt_ultra_net, "num_steps": 6}, timeout=40)
+            if resp.status_code == 200:
+                ctype = resp.headers.get("Content-Type", "")
+                if "application/json" in ctype:
+                    b64 = resp.json().get("result", dict()).get("image", "")
+                    if b64:
+                        print("🎨 [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI] Photo HD 4K générée avec succès !")
+                        return Image.open(BytesIO(base64.b64decode(b64))).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+                elif len(resp.content) > 15000:
+                    print("🎨 [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI] Photo HD 4K générée avec succès !")
+                    return Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+            else:
+                print(f"⚠️ Cloudflare Workers AI HTTP {resp.status_code} : {resp.text[:160]}")
+        except Exception as e:
+            print(f"⚠️ Cloudflare Workers AI échec : {e}")
+    else:
+        print("⚠️ Secrets CF_ACCOUNT_ID ou CF_API_TOKEN manquants.")
 
-    print("🎨 Utilisation du fond graphique HD Studio (secours local)")
+    print("🎨 [IMAGE - PRIORITÉ 3 : SECOURS STUDIO LOCAL] Utilisation du fond graphique HD Studio")
     fond = Image.new("RGB", (W, H), (18, 28, 52))
     draw_bg = ImageDraw.Draw(fond)
-    c0, c1, c2 = couleur_cat.__getitem__(0), couleur_cat.__getitem__(1), couleur_cat.__getitem__(2)
+    c0, c1, c2 = couleur_cat[0], couleur_cat[1], couleur_cat[2]
     for y in range(H):
         ratio = y / H
         r_col = int(18 + c0 * 0.22 * (1 - ratio))
@@ -299,14 +463,13 @@ def generer_fond_multi_plateformes(prompt_image, couleur_cat):
         b_col = int(52 + c2 * 0.25 * (1 - ratio))
         draw_bg.line([(0, y), (W, y)], fill=(r_col, g_col, b_col))
     return fond
-
 def decouper_texte(draw, texte, police, largeur_max):
     mots = texte.split()
     lignes, ligne_courante = list(), ""
     for mot in mots:
         test = f"{ligne_courante} {mot}".strip()
         bbox = draw.textbbox((0, 0), test, font=police)
-        if bbox.__getitem__(2) - bbox.__getitem__(0) <= largeur_max:
+        if bbox[2] - bbox[0] <= largeur_max:
             ligne_courante = test
         else:
             if ligne_courante:
@@ -316,9 +479,10 @@ def decouper_texte(draw, texte, police, largeur_max):
         lignes.append(ligne_courante)
     return lignes[:4]
 
-def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_source):
+def generer_affiche_hd(actu, couleur_cat, titre_affiche, contenu_ia, hashtag_source):
     W, H = 1080, 1350
-    fond = generer_fond_multi_plateformes(prompt_image, couleur_cat)
+    cat = actu["cat"]
+    fond = generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat)
 
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw_ov = ImageDraw.Draw(overlay)
@@ -336,7 +500,7 @@ def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_so
 
     police_badge = charger_police(26, gras=True)
     bbox_cat = draw.textbbox((0, 0), cat, font=police_badge)
-    w_cat = bbox_cat.__getitem__(2) - bbox_cat.__getitem__(0) + 44
+    w_cat = bbox_cat[2] - bbox_cat[0] + 44
     x_badge = W - w_cat - 50
     draw.rounded_rectangle([(x_badge, 34), (W - 50, 88)], radius=12, fill=couleur_cat + (245,))
     draw.text((x_badge + 22, 44), cat, fill=(10, 14, 26, 255), font=police_badge)
@@ -411,7 +575,11 @@ def main():
             print(f"⏱️ Pause de sécurité de {pause}s avant la 2e publication...")
             time.sleep(pause)
 
-        contenu = rediger_contenu_ia(choisi)
+        drapeau = detecter_drapeau_pays(f"{choisi['titre_brut']} {choisi['resume_brut']} {choisi['cat']}")
+        if drapeau:
+            print(f"🏳️ Drapeau détecté pour cette actualité : {drapeau}")
+
+        contenu = rediger_contenu_ia(choisi, drapeau)
         if not contenu:
             continue
 
@@ -421,10 +589,10 @@ def main():
         texte_final = formater_legende_bilingue(texte_fr, texte_en, choisi["hashtag"], note_rt)
 
         affiche = generer_affiche_hd(
-            choisi["cat"],
+            choisi,
             choisi["couleur"],
             contenu["titre_affiche"],
-            contenu["prompt_image"],
+            contenu,
             choisi["hashtag"]
         )
 
