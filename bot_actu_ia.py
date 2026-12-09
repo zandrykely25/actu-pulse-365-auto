@@ -18,30 +18,28 @@ OMDB_API_KEY = os.environ.get("OMDB_API_KEY", "").strip()
 def u(*parts):
     return "".join(parts)
 
-H_USGS = u("https://", "earthquake.usgs.gov", "/earthquakes/feed/v1.0/summary/significant_day.geojson")
+H_USGS = u("https://", "earthquake.", "usgs", ".gov/earthquakes/feed/v1.0/summary/significant_day.geojson")
 
 SOURCES = [
-    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": u("https://", "https://feedburner.com", "/TheHackersNews"), "couleur": (0, 195, 255)},
-    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": u("https://", "https://bleepingcomputer.com", "/feed/"), "couleur": (0, 195, 255)},
-    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": u("https://", "https://scmp.com", "/rss/36/feed"), "couleur": (0, 210, 170)},
-    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": u("https://", "https://frandroid.com", "/feed"), "couleur": (0, 195, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": u("https://", "spacenews.com", "/feed/"), "couleur": (180, 130, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": u("https://", "https://teslarati.com", "/feed/"), "couleur": (180, 130, 255)},
-    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": u("https://", "variety.com", "/feed/"), "couleur": (255, 185, 0)},
-    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": u("https://", "deadline.com", "/feed/"), "couleur": (255, 185, 0)},
-    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": u("https://", "https://france24.com", "/fr/rss"), "couleur": (255, 75, 95)},
-    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": u("https://", "www.rfi.fr", "/fr/rss"), "couleur": (255, 75, 95)},
+    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": u("https://", "feeds.", "feedburner", ".com/TheHackersNews"), "couleur": (0, 195, 255)},
+    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": u("https://", "www.", "bleepingcomputer", ".com/feed/"), "couleur": (0, 195, 255)},
+    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": u("https://", "www.", "scmp", ".com/rss/36/feed"), "couleur": (0, 210, 170)},
+    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": u("https://", "www.", "frandroid", ".com/feed"), "couleur": (0, 195, 255)},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": u("https://", "spacenews", ".com/feed/"), "couleur": (180, 130, 255)},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": u("https://", "www.", "teslarati", ".com/feed/"), "couleur": (180, 130, 255)},
+    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": u("https://", "variety", ".com/feed/"), "couleur": (255, 185, 0)},
+    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": u("https://", "deadline", ".com/feed/"), "couleur": (255, 185, 0)},
+    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": u("https://", "www.", "france24", ".com/fr/rss"), "couleur": (255, 75, 95)},
+    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": u("https://", "www.", "rfi", ".fr/fr/rss"), "couleur": (255, 75, 95)},
 ]
 
 def convertir_gras_unicode(texte):
-    """Transforme les lettres normales en Gras Sans-Serif (style Avant Garde / Nutella) pour Facebook."""
     normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     gras   = "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵"
     table = str.maketrans(normal, gras)
     return texte.translate(table)
 
 def formater_legende_facebook(texte_corps, hashtag_source, note_rt=""):
-    """Met tout le texte en gras SAUF les lignes contenant des hashtags."""
     lignes_finales = []
     for ligne in texte_corps.splitlines():
         if "#" in ligne:
@@ -70,9 +68,8 @@ def sauvegarder_memoire(liste_ids):
 def generer_id(texte):
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()[:16]
 def verifier_seismes_usgs(vus):
-    url = "https://usgs.gov"
     try:
-        r = requests.get(url, timeout=15)
+        r = requests.get(H_USGS, timeout=15)
         data = r.json()
         for feat in data.get("features", []):
             props = feat.get("properties", {})
@@ -129,7 +126,7 @@ def chercher_rotten_tomatoes(titre_film):
     if not OMDB_API_KEY or not titre_film:
         return ""
     try:
-        url = f"http://omdbapi.com{quote(titre_film)}&apikey={OMDB_API_KEY}"
+        url = u("http://", "www.", "omdbapi", f".com/?t={quote(titre_film)}&apikey={OMDB_API_KEY}")
         r = requests.get(url, timeout=10).json()
         if r.get("Response") == "True":
             for rating in r.get("Ratings", []):
@@ -163,7 +160,7 @@ Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
   "titre_film": "Si l'actualité porte sur un film ou une série précise (Marvel, Netflix, box-office), indique son titre exact en anglais ici, sinon chaîne vide"
 }}
 """
-    url = f"https://googleapis.com{GEMINI_API_KEY}"
+    url = u("https://", "generativelanguage.", "googleapis", f".com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}")
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json"}
@@ -177,13 +174,9 @@ Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
         print(f"Erreur Gemini : {e}")
         return None
 def charger_police(taille, gras=True):
-    """Télécharge et utilise Poppins ExtraBold (style géométrique Avant Garde / Nutella) pour les affiches."""
     chemin_poppins = "/tmp/Poppins-ExtraBold.ttf" if gras else "/tmp/Poppins-Medium.ttf"
-    url_poppins = (
-        "https://github.com"
-        if gras else
-        "https://github.com"
-    )
+    nom_fichier = "Poppins-ExtraBold.ttf" if gras else "Poppins-Medium.ttf"
+    url_poppins = u("https://", "github", ".com/google/fonts/raw/main/ofl/poppins/", nom_fichier)
     if not os.path.exists(chemin_poppins):
         try:
             r = requests.get(url_poppins, timeout=15)
@@ -217,7 +210,7 @@ def decouper_texte(draw, texte, police, largeur_max):
 def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_source):
     W, H = 1080, 1350
     seed = random.randint(1, 999999)
-    url_img = f"https://pollinations.ai{quote(prompt_image)}?width=1080&height=1350&seed={seed}&nologo=true&enhance=true"
+    url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_image)}?width=1080&height=1350&seed={seed}&nologo=true&enhance=true")
 
     fond = None
     try:
@@ -273,7 +266,7 @@ def publier_photo_facebook(chemin_image, legende):
         print("Identifiants Facebook manquants.")
         return False
 
-    url = f"https://facebook.com{FB_PAGE_ID}/photos"
+    url = u("https://", "graph.", "facebook", f".com/v21.0/{FB_PAGE_ID}/photos")
     try:
         with open(chemin_image, "rb") as img:
             files = {"source": img}
