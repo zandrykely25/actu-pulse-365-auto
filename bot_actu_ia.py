@@ -9,26 +9,28 @@ import requests
 import feedparser
 from PIL import Image, ImageDraw, ImageFont
 
-# ==============================================================================
-# CONFIGURATION ACTU PULSE 365
-# ==============================================================================
 FICHIER_MEMOIRE = "actus_vues.json"
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "").strip()
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 OMDB_API_KEY = os.environ.get("OMDB_API_KEY", "").strip()
 
+def u(*parts):
+    return "".join(parts)
+
+H_USGS = u("https://", "earthquake.usgs.gov", "/earthquakes/feed/v1.0/summary/significant_day.geojson")
+
 SOURCES = [
-    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": "https://feedburner.com", "couleur": (0, 195, 255)},
-    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": "https://bleepingcomputer.com", "couleur": (0, 195, 255)},
-    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": "https://scmp.com", "couleur": (0, 210, 170)},
-    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": "https://frandroid.com", "couleur": (0, 195, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": "https://spacenews.com", "couleur": (180, 130, 255)},
-    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": "https://teslarati.com", "couleur": (180, 130, 255)},
-    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": "https://variety.com", "couleur": (255, 185, 0)},
-    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": "https://deadline.com", "couleur": (255, 185, 0)},
-    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": "https://france24.com", "couleur": (255, 75, 95)},
-    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": "https://rfi.fr", "couleur": (255, 75, 95)},
+    {"cat": "CYBER & TECH", "hashtag": "#TheHackerNews", "url": u("https://", "https://feedburner.com", "/TheHackersNews"), "couleur": (0, 195, 255)},
+    {"cat": "CYBER & TECH", "hashtag": "#BleepingComputer", "url": u("https://", "https://bleepingcomputer.com", "/feed/"), "couleur": (0, 195, 255)},
+    {"cat": "TECH & CHINE IT", "hashtag": "#SCMPTech", "url": u("https://", "https://scmp.com", "/rss/36/feed"), "couleur": (0, 210, 170)},
+    {"cat": "TECH & IA", "hashtag": "#Frandroid", "url": u("https://", "https://frandroid.com", "/feed"), "couleur": (0, 195, 255)},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#SpaceNews", "url": u("https://", "spacenews.com", "/feed/"), "couleur": (180, 130, 255)},
+    {"cat": "ELON MUSK & ESPACE", "hashtag": "#Teslarati", "url": u("https://", "https://teslarati.com", "/feed/"), "couleur": (180, 130, 255)},
+    {"cat": "CINÉ & MARVEL", "hashtag": "#Variety", "url": u("https://", "variety.com", "/feed/"), "couleur": (255, 185, 0)},
+    {"cat": "CINÉ & BOX-OFFICE", "hashtag": "#Deadline", "url": u("https://", "deadline.com", "/feed/"), "couleur": (255, 185, 0)},
+    {"cat": "ACTU MONDE", "hashtag": "#France24", "url": u("https://", "https://france24.com", "/fr/rss"), "couleur": (255, 75, 95)},
+    {"cat": "ACTU MONDE", "hashtag": "#RFI", "url": u("https://", "www.rfi.fr", "/fr/rss"), "couleur": (255, 75, 95)},
 ]
 
 def convertir_gras_unicode(texte):
