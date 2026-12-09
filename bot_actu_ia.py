@@ -282,8 +282,8 @@ Réponds UNIQUEMENT au format JSON strict avec ces 6 clés :
                 res = r.json()
                 if "candidates" in res:
                     print(f"✅ Texte bilingue humanisé rédigé via Gemini ({mod})")
-                    premier = res["candidates"].__getitem__(0)
-                    part = premier["content"]["parts"].__getitem__(0)
+                    premier = res["candidates"][0]
+                    part = premier["content"]["parts"][0]
                     return extraire_json_propre(part["text"])
             except Exception as e:
                 print(f"⚠️ Gemini {mod} indisponible : {e}")
@@ -392,6 +392,20 @@ def chercher_photo_reelle_wikimedia(sujet):
         print(f"⚠️ Wikimedia Commons indisponible : {e}")
     return None
 
+def recadrer_sans_deformer(img, cible_w, cible_h):
+    sw, sh = img.size
+    ratio_cible = cible_w / float(cible_h)
+    ratio_src = sw / float(sh)
+    if ratio_src > ratio_cible:
+        nouv_w = int(sh * ratio_cible)
+        gauche = (sw - nouv_w) // 2
+        img = img.crop((gauche, 0, gauche + nouv_w, sh))
+    else:
+        nouv_h = int(sw / ratio_cible)
+        haut = (sh - nouv_h) // 4
+        img = img.crop((0, haut, sw, haut + nouv_h))
+    return img.resize((cible_w, cible_h), Image.Resampling.LANCZOS)
+
 def generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat):
     W, H = 1080, 1350
     sujet_wiki = contenu_ia.get("sujet_wikimedia", "AUCUN")
@@ -410,13 +424,13 @@ def generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat):
         img_reelle = valider_image_reelle_compatible(url_photo)
         if img_reelle:
             print("✅ [IMAGE - PRIORITÉ 1 : PHOTO RÉELLE ARTICLE] Image réelle compatible validée !")
-            return img_reelle.resize((W, H), Image.Resampling.LANCZOS)
+            return recadrer_sans_deformer(img_reelle, W, H)
 
     if sujet_wiki and sujet_wiki.upper() != "AUCUN":
         img_wiki = chercher_photo_reelle_wikimedia(sujet_wiki)
         if img_wiki:
             print(f"✅ [IMAGE - PRIORITÉ 1 : PHOTO RÉELLE WIKIMEDIA] Photo réelle trouvée pour '{sujet_wiki}' !")
-            return img_wiki.resize((W, H), Image.Resampling.LANCZOS)
+            return recadrer_sans_deformer(img_wiki, W, H)
 
     # --- PRIORITÉ 2 : CLOUDFLARE WORKERS AI (SANS VISAGE DE VRAIE PERSONNE) ---
     print("ℹ️ Aucune photo réelle compatible -> Passage à [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI]...")
@@ -441,10 +455,10 @@ def generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat):
                     b64 = resp.json().get("result", dict()).get("image", "")
                     if b64:
                         print("🎨 [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI] Photo HD 4K générée avec succès !")
-                        return Image.open(BytesIO(base64.b64decode(b64))).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+                        return recadrer_sans_deformer(Image.open(BytesIO(base64.b64decode(b64))).convert("RGB"), W, H)
                 elif len(resp.content) > 15000:
                     print("🎨 [IMAGE - PRIORITÉ 2 : CLOUDFLARE WORKERS AI] Photo HD 4K générée avec succès !")
-                    return Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+                    return recadrer_sans_deformer(Image.open(BytesIO(resp.content)).convert("RGB"), W, H)
             else:
                 print(f"⚠️ Cloudflare Workers AI HTTP {resp.status_code} : {resp.text[:160]}")
         except Exception as e:
