@@ -448,7 +448,7 @@ def generer_fond_multi_plateformes(actu, contenu_ia, couleur_cat):
             "Content-Type": "application/json"
         }
         try:
-            resp = requests.post(url_cf, headers=headers_cf, json={"prompt": prompt_ultra_net, "num_steps": 6}, timeout=40)
+            resp = requests.post(url_cf, headers=headers_cf, json={"prompt": prompt_ultra_net}, timeout=40)
             if resp.status_code == 200:
                 ctype = resp.headers.get("Content-Type", "")
                 if "application/json" in ctype:
