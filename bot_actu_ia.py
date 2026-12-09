@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import random
 import hashlib
 import re
@@ -9,7 +10,15 @@ import requests
 import feedparser
 from PIL import Image, ImageDraw, ImageFont
 
+# ==============================================================================
+# CONFIGURATION & PROTECTIONS ANTI-SPAM ACTU PULSE 365
+# ==============================================================================
 FICHIER_MEMOIRE = "actus_vues.json"
+MAX_POSTS_PAR_CYCLE = 2       # 2 actus par déclenchement (ex: 1 Tech + 1 Ciné/Monde)
+PAUSE_ENTRE_POSTS_SEC = 180   # 3 minutes d'écart entre les 2 posts d'un même cycle
+INTERVALLE_MIN_CYCLES_MIN = 22 # Empêche 2 déclenchements à moins de 22 min d'écart
+MAX_POSTS_PAR_JOUR = 75       # Plafond quotidien sûr pour éviter le code 368
+
 FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "").strip()
 FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -36,8 +45,7 @@ SOURCES = [
 def convertir_gras_unicode(texte):
     normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     gras   = "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵"
-    table = str.maketrans(normal, gras)
-    return texte.translate(table)
+    return texte.translate(str.maketrans(normal, gras))
 
 def formater_legende_facebook(texte_corps, hashtag_source, note_rt=""):
     lignes_finales = []
@@ -56,18 +64,38 @@ def charger_memoire():
     if os.path.exists(FICHIER_MEMOIRE):
         try:
             with open(FICHIER_MEMOIRE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                if isinstance(data, list):
+                    return {"ids": data, "timestamps": []}
+                return {"ids": data.get("ids", []), "timestamps": data.get("timestamps", [])}
         except Exception:
-            return []
-    return []
+            pass
+    return {"ids": [], "timestamps": []}
 
-def sauvegarder_memoire(liste_ids):
+def sauvegarder_memoire(mem):
+    maintenant = time.time()
+    mem["ids"] = mem["ids"][-800:]
+    mem["timestamps"] = [t for t in mem["timestamps"] if maintenant - t < 86400]
     with open(FICHIER_MEMOIRE, "w", encoding="utf-8") as f:
-        json.dump(liste_ids[-500:], f, ensure_ascii=False, indent=2)
+        json.dump(mem, f, ensure_ascii=False, indent=2)
+
+def verifier_cadence_anti_spam(mem):
+    maintenant = time.time()
+    recents_24h = [t for t in mem["timestamps"] if maintenant - t < 86400]
+    if len(recents_24h) >= MAX_POSTS_PAR_JOUR:
+        print(f"🛑 Plafond quotidien atteint ({len(recents_24h)}/{MAX_POSTS_PAR_JOUR} posts sur 24h). Pause anti-spam.")
+        return False
+    if recents_24h:
+        ecart_min = (maintenant - max(recents_24h)) / 60.0
+        if ecart_min < INTERVALLE_MIN_CYCLES_MIN:
+            print(f"⏳ Cadence protégée : dernier post il y a {ecart_min:.1f} min (minimum requis : {INTERVALLE_MIN_CYCLES_MIN} min).")
+            return False
+    return True
 
 def generer_id(texte):
     return hashlib.sha256(texte.encode("utf-8")).hexdigest()[:16]
-def verifier_seismes_usgs(vus):
+
+def verifier_seismes_usgs(vus_ids):
     try:
         r = requests.get(H_USGS, timeout=15)
         data = r.json()
@@ -77,7 +105,7 @@ def verifier_seismes_usgs(vus):
             place = props.get("place", "Zone inconnue")
             tsunami = props.get("tsunami", 0)
             eq_id = "usgs_" + str(feat.get("id"))
-            if mag >= 6.0 and eq_id not in vus:
+            if mag >= 6.0 and eq_id not in vus_ids:
                 alerte_tsu = " | ALERTE TSUNAMI ÉMISE" if tsunami == 1 else ""
                 return {
                     "id": eq_id,
@@ -92,9 +120,9 @@ def verifier_seismes_usgs(vus):
         print(f"Erreur USGS : {e}")
     return None
 
-def collecter_candidats(vus):
+def collecter_candidats(vus_ids):
     candidats = []
-    seisme = verifier_seismes_usgs(vus)
+    seisme = verifier_seismes_usgs(vus_ids)
     if seisme:
         candidats.append(seisme)
 
@@ -108,7 +136,7 @@ def collecter_candidats(vus):
                 titre = entry.get("title", "").strip()
                 resume = re.sub(r"<[^>]+>", "", entry.get("summary", entry.get("description", ""))).strip()
                 uid = generer_id(titre)
-                if titre and uid not in vus:
+                if titre and uid not in vus_ids:
                     candidats.append({
                         "id": uid,
                         "cat": src["cat"],
@@ -136,17 +164,14 @@ def chercher_rotten_tomatoes(titre_film):
         pass
     return ""
 
-def traiter_avec_gemini(actu):
-    if not GEMINI_API_KEY:
-        return {
-            "titre_affiche": actu["titre_brut"][:80].upper(),
-            "texte_corps": f"📡 {actu['titre_brut']}\n\n{actu['resume_brut'][:300]}...\n\nQu'en pensez-vous ? 👇",
-            "prompt_image": f"Dramatic news illustration about {actu['cat']}, futuristic digital style, ultra detailed 8k, no text, no logos",
-            "titre_film": ""
-        }
+def extraire_json_propre(texte):
+    texte = texte.strip()
+    if "```" in texte:
+        texte = re.sub(r"^```(?:json)?|```$", "", texte, flags=re.MULTILINE).strip()
+    return json.loads(texte)
 
-    prompt = f"""
-Tu es le rédacteur en chef du média francophone 'Actu Pulse 365'.
+def rediger_contenu_ia(actu):
+    prompt = f"""Tu es le rédacteur en chef du média francophone 'Actu Pulse 365'.
 Réécris intégralement cette actualité en français de façon engageante, claire et 100% originale (aucune phrase copiée).
 Catégorie : {actu['cat']}
 Titre original : {actu['titre_brut']}
@@ -156,23 +181,44 @@ Réponds UNIQUEMENT au format JSON strict avec ces 4 clés :
 {{
   "titre_affiche": "Titre très court et percutant en MAJUSCULES (maximum 75 caractères) pour l'affiche image",
   "texte_corps": "Post Facebook viral en français avec emojis, 3 paragraphes courts et une question finale pour engager les abonnés (SANS aucun lien URL et SANS hashtags)",
-  "prompt_image": "Prompt détaillé en anglais pour générer une illustration dramatique, cinématographique et ultra HD 8k liée à l'événement (SANS texte, SANS logo de marque, SANS visage réaliste de personnalité politique)",
-  "titre_film": "Si l'actualité porte sur un film ou une série précise (Marvel, Netflix, box-office), indique son titre exact en anglais ici, sinon chaîne vide"
-}}
-"""
-    url = u("https://", "generativelanguage.", "googleapis", f".com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}")
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"}
-    }
+  "prompt_image": "Detailed English prompt for a dramatic, cinematic ultra HD 8k editorial illustration of this event (NO text, NO brand logos, NO realistic political faces)",
+  "titre_film": "Exact English movie or series title if about cinema/Marvel/box-office, otherwise empty string"
+}}"""
+
+    if GEMINI_API_KEY:
+        modeles = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"]
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"}
+        }
+        for mod in modeles:
+            url = u("https://", "generativelanguage.", "googleapis", f".com/v1beta/models/{mod}:generateContent?key={GEMINI_API_KEY}")
+            try:
+                r = requests.post(url, json=payload, timeout=30)
+                res = r.json()
+                if "candidates" in res:
+                    print(f"✅ Texte rédigé via Gemini ({mod})")
+                    txt = res["candidates"][0]["content"]["parts"][0]["text"]
+                    return extraire_json_propre(txt)
+            except Exception as e:
+                print(f"⚠️ Gemini {mod} indisponible : {e}")
+
     try:
-        r = requests.post(url, json=payload, timeout=30)
-        res = r.json()
-        texte_json = res["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(texte_json)
+        url_secours = u("https://", "text.", "pollinations", ".ai/")
+        r = requests.post(url_secours, json={"messages": [{"role": "user", "content": prompt}], "model": "openai"}, timeout=35)
+        if r.status_code == 200 and "{" in r.text:
+            print("✅ Texte rédigé via IA de secours (Pollinations)")
+            return extraire_json_propre(r.text)
     except Exception as e:
-        print(f"Erreur Gemini : {e}")
-        return None
+        print(f"⚠️ IA texte de secours indisponible : {e}")
+
+    return {
+        "titre_affiche": actu["titre_brut"][:78].upper(),
+        "texte_corps": f"📡 {actu['titre_brut']}\n\n{actu['resume_brut'][:320]}...\n\nQu'en pensez-vous ? 👇",
+        "prompt_image": f"Dramatic news editorial illustration about {actu['cat']}, futuristic lighting, ultra detailed 8k, no text, no logos",
+        "titre_film": ""
+    }
+
 def charger_police(taille, gras=True):
     chemin_poppins = "/tmp/Poppins-ExtraBold.ttf" if gras else "/tmp/Poppins-Medium.ttf"
     nom_fichier = "Poppins-ExtraBold.ttf" if gras else "Poppins-Medium.ttf"
@@ -190,6 +236,57 @@ def charger_police(taille, gras=True):
 
     fallback = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     return ImageFont.truetype(fallback, taille) if os.path.exists(fallback) else ImageFont.load_default()
+
+def generer_fond_multi_plateformes(prompt_image, couleur_cat):
+    W, H = 1080, 1350
+    seed = random.randint(1, 999999)
+
+    for modele_img in ["flux", "turbo"]:
+        url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_image)}?width=1080&height=1350&seed={seed}&model={modele_img}&nologo=true")
+        try:
+            resp = requests.get(url_img, timeout=45)
+            if resp.status_code == 200 and len(resp.content) > 15000:
+                print(f"🎨 Image IA générée via Pollinations ({modele_img})")
+                return Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+        except Exception as e:
+            print(f"⚠️ Pollinations ({modele_img}) échec : {e}")
+
+    try:
+        url_horde = u("https://", "stablehorde", ".net/api/v2/generate/async")
+        headers = {"apikey": "0000000000", "Client-Agent": "ActuPulse365:1.0:bot"}
+        payload = {
+            "prompt": prompt_image,
+            "params": {"width": 768, "height": 960, "steps": 20, "n": 1},
+            "nsfw": False
+        }
+        r = requests.post(url_horde, json=payload, headers=headers, timeout=20).json()
+        req_id = r.get("id")
+        if req_id:
+            url_check = u("https://", "stablehorde", f".net/api/v2/generate/status/{req_id}")
+            for _ in range(12):
+                time.sleep(5)
+                st = requests.get(url_check, timeout=15).json()
+                if st.get("done") and st.get("generations"):
+                    img_url = st["generations"][0].get("img")
+                    if img_url:
+                        img_data = requests.get(img_url, timeout=30).content
+                        print("🎨 Image IA générée via plateforme de secours AI Horde")
+                        return Image.open(BytesIO(img_data)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
+    except Exception as e:
+        print(f"⚠️ AI Horde échec : {e}")
+
+    print("🎨 Utilisation du fond graphique HD Studio (secours local)")
+    fond = Image.new("RGB", (W, H), (12, 18, 34))
+    draw_bg = ImageDraw.Draw(fond)
+    for y in range(H):
+        ratio = y / H
+        r_col = int(12 + couleur_cat[0] * 0.18 * (1 - ratio))
+        g_col = int(18 + couleur_cat[1] * 0.18 * (1 - ratio))
+        b_col = int(36 + couleur_cat[2] * 0.22 * (1 - ratio))
+        draw_bg.line([(0, y), (W, y)], fill=(r_col, g_col, b_col))
+    for x in range(0, W, 90):
+        draw_bg.line([(x, 0), (x, H)], fill=(255, 255, 255), width=1)
+    return fond
 
 def decouper_texte(draw, texte, police, largeur_max):
     mots = texte.split()
@@ -209,19 +306,7 @@ def decouper_texte(draw, texte, police, largeur_max):
 
 def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_source):
     W, H = 1080, 1350
-    seed = random.randint(1, 999999)
-    url_img = u("https://", "image.", "pollinations", f".ai/prompt/{quote(prompt_image)}?width=1080&height=1350&seed={seed}&nologo=true&enhance=true")
-
-    fond = None
-    try:
-        resp = requests.get(url_img, timeout=45)
-        if resp.status_code == 200:
-            fond = Image.open(BytesIO(resp.content)).convert("RGB").resize((W, H), Image.Resampling.LANCZOS)
-    except Exception as e:
-        print(f"Fallback fond graphique : {e}")
-
-    if fond is None:
-        fond = Image.new("RGB", (W, H), (14, 20, 38))
+    fond = generer_fond_multi_plateformes(prompt_image, couleur_cat)
 
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw_ov = ImageDraw.Draw(overlay)
@@ -229,7 +314,7 @@ def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_so
         alpha = int(min(245, ((y - 450) / (H - 450)) ** 1.3 * 255))
         draw_ov.rectangle([(0, y), (W, y + 1)], fill=(10, 14, 26, alpha))
 
-    draw_ov.rectangle([(0, 0), (W, 130)], fill=(10, 14, 26, 170))
+    draw_ov.rectangle([(0, 0), (W, 130)], fill=(10, 14, 26, 175))
     canvas = Image.alpha_composite(fond.convert("RGBA"), overlay)
     draw = ImageDraw.Draw(canvas)
 
@@ -263,8 +348,8 @@ def generer_affiche_hd(cat, couleur_cat, titre_affiche, prompt_image, hashtag_so
 
 def publier_photo_facebook(chemin_image, legende):
     if not FB_PAGE_ID or not FB_ACCESS_TOKEN:
-        print("Identifiants Facebook manquants.")
-        return False
+        print("❌ Identifiants Facebook manquants.")
+        return "ERROR"
 
     url = u("https://", "graph.", "facebook", f".com/v21.0/{FB_PAGE_ID}/photos")
     try:
@@ -275,19 +360,23 @@ def publier_photo_facebook(chemin_image, legende):
             res = r.json()
             if "id" in res:
                 print(f"✅ Publication réussie ! ID Post : {res['id']}")
-                return True
+                return "OK"
             err = res.get("error", {})
             print(f"❌ Erreur API Facebook : {err}")
             if err.get("code") == 368:
                 print("🛑 COUPE-CIRCUIT ACTIVÉ : Restriction temporaire Meta (code 368).")
-            return False
+                return "SPAM_BLOCK"
+            return "ERROR"
     except Exception as e:
         print(f"Erreur réseau Facebook : {e}")
-        return False
+        return "ERROR"
 
 def main():
-    vus = charger_memoire()
-    candidats = collecter_candidats(vus)
+    mem = charger_memoire()
+    if not verifier_cadence_anti_spam(mem):
+        return
+
+    candidats = collecter_candidats(mem["ids"])
     print(f"📊 Bilan Actu Pulse 365 : {len(candidats)} nouvelle(s) actualité(s) détectée(s).")
 
     if not candidats:
@@ -295,26 +384,44 @@ def main():
         return
 
     candidats.sort(key=lambda x: x["priorite"])
-    choisi = candidats[0] if candidats[0]["priorite"] == 1 else random.choice(candidats[:6])
+    selection = []
+    categories_deja_prises = set()
+    for c in candidats:
+        if c["cat"] not in categories_deja_prises or c["priorite"] == 1:
+            selection.append(c)
+            categories_deja_prises.add(c["cat"])
+        if len(selection) >= MAX_POSTS_PAR_CYCLE:
+            break
 
-    contenu = traiter_avec_gemini(choisi)
-    if not contenu:
-        return
+    for index, choisi in enumerate(selection):
+        if index > 0:
+            pause = PAUSE_ENTRE_POSTS_SEC + random.randint(10, 40)
+            print(f"⏱️ Pause de sécurité de {pause}s avant la 2e publication...")
+            time.sleep(pause)
 
-    note_rt = chercher_rotten_tomatoes(contenu.get("titre_film", ""))
-    texte_final = formater_legende_facebook(contenu["texte_corps"], choisi["hashtag"], note_rt)
+        contenu = rediger_contenu_ia(choisi)
+        if not contenu:
+            continue
 
-    affiche = generer_affiche_hd(
-        choisi["cat"],
-        choisi["couleur"],
-        contenu["titre_affiche"],
-        contenu["prompt_image"],
-        choisi["hashtag"]
-    )
+        note_rt = chercher_rotten_tomatoes(contenu.get("titre_film", ""))
+        texte_final = formater_legende_facebook(contenu["texte_corps"], choisi["hashtag"], note_rt)
 
-    if publier_photo_facebook(affiche, texte_final):
-        vus.append(choisi["id"])
-        sauvegarder_memoire(vus)
+        affiche = generer_affiche_hd(
+            choisi["cat"],
+            choisi["couleur"],
+            contenu["titre_affiche"],
+            contenu["prompt_image"],
+            choisi["hashtag"]
+        )
+
+        statut = publier_photo_facebook(affiche, texte_final)
+        if statut == "OK":
+            mem["ids"].append(choisi["id"])
+            mem["timestamps"].append(time.time())
+            sauvegarder_memoire(mem)
+        elif statut == "SPAM_BLOCK":
+            break
 
 if __name__ == "__main__":
     main()
+
